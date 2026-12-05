@@ -1,46 +1,43 @@
 import OMAStatements.S_oeis_a000364
 
--- Credit the published modulus-27 counterexample and prior formalization
--- in incumbent blob 6e170e15f4cf41db0003841cbcfda417aa1bc0ab.
-open OMA.S_oeis_a000364 Finset
+open OMA.S_oeis_a000364
 
-private def residue (n : ℕ) : ZMod 27 :=
-  (([1,1,5,7,8,4,11,1,14,25,17,22,20,19,23,16,26,13,2,10] : List ℕ)[n]?.getD 0 : ℕ)
+/- The published counterexample is modulus 27. Verify the recurrence once on a
+finite table, then compare terms 1 and 19 for every divisor of the proposed period.
+https://www.trureturing.org/research/oeis-a000364-secant-number-pure-period-refutation/ -/
+private def rows : ℕ → List ℤ
+  | 0 => [1]
+  | n+1 => let xs := rows n
+           (∑ j : Fin (n+1), (-1:ℤ)^(j.val+2) *
+             (Nat.fast_choose (2*(n+1)) (2*(j.val+1)) : ℤ) * xs.getD j.val 0) :: xs
 
--- The table is checked against the recurrence in the finite ring, not trusted.
-set_option maxRecDepth 10000 in
-set_option maxHeartbeats 2000000 in
-private theorem step (n : ℕ) (hn : n < 19) :
-    residue (n+1) = ∑ j : Fin (n+1),
-      (-1 : ZMod 27) ^ (j.val+2) * ((2*(n+1)).choose (2*(j.val+1)) : ZMod 27) * residue (n-j.val) := by
-  interval_cases n <;> decide +kernel
+private def entry (n : ℕ) := (rows n).getD 0 0
 
-private theorem correct (n : ℕ) (hn : n ≤ 19) : (secantNumber n : ZMod 27) = residue n := by
+private theorem table (n : ℕ) (hn : n < 20) : secantNumber n = entry n := by
   induction n using Nat.strong_induction_on with
   | h n ih =>
     cases n with
-    | zero => rw [secantNumber]; decide
+    | zero => rw [secantNumber]; rfl
     | succ n =>
-      rw [secantNumber, step n (by omega), Int.cast_sum]
-      simp only [Int.cast_mul, Int.cast_pow, Int.cast_neg, Int.cast_one, Int.cast_natCast]
-      apply sum_congr rfl
-      intro j hj
-      rw [ih _ (by omega) (by omega)]
+      have rows : ∀ i : Fin 19, entry (i.val + 1) = ∑ j : Fin (i.val+1),
+          (-1 : ℤ)^(j.val+2) * ((2*(i.val+1)).choose (2*(j.val+1)) : ℤ) *
+          entry (i.val-j.val) := by
+        rw [Nat.choose_eq_fast_choose]
+        decide +kernel
+      rw [secantNumber, rows ⟨n,by omega⟩]
+      exact Finset.sum_congr rfl fun j _ => congrArg (_ * ·) (ih _ (by omega) (by omega))
 
 theorem OMA.disproof : ¬ (type_of% @OMA.S_oeis_a000364.main) := by
   intro h
-  obtain ⟨p,hp,hd,hper⟩ := h 27 (by decide)
-  have ht : Nat.totient 27 = 18 := by decide
-  rw [ht] at hd
-  obtain ⟨m,hm⟩ := hd
-  have multiple (k : ℕ) : Int.ModEq 27 (secantNumber (1+p*k)) (secantNumber 1) := by
+  obtain ⟨p, _, hd, period⟩ := h 27 (by decide)
+  rw [show Nat.totient 27 = 18 by decide] at hd
+  obtain ⟨q,hq⟩ := hd
+  have shifts (k : ℕ) : Int.ModEq 27 (secantNumber (1+p*k)) (secantNumber 1) := by
     induction k with
     | zero => simp
     | succ k ih =>
       rw [Nat.mul_succ, ← Nat.add_assoc]
-      exact (hper (1+p*k) (by omega)).trans ih
-  have bad := multiple m
-  rw [← hm] at bad
-  have e := (ZMod.intCast_eq_intCast_iff _ _ 27).2 bad
-  rw [correct _ (by decide), correct _ (by decide)] at e
-  exact (by decide : residue 19 ≠ residue 1) e
+      exact (period _ (by omega)).trans ih
+  have bad := shifts q
+  rw [← hq, table 19 (by decide), table 1 (by decide)] at bad
+  exact (by decide : ¬ Int.ModEq 27 (entry 19) (entry 1)) bad
